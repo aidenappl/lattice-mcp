@@ -288,6 +288,21 @@ function sanitise(node) {
 // lattice_run_automation: a run is synchronous and bounded by lattice-api's 50s
 // budget, and aborting early would report a failure for a run still going.
 async function api(method, path, params, body, timeoutMs = 30000) {
+    const sent = await send(method, path, params, body, timeoutMs);
+    if (sent.error) return sent.error;
+    const { status, raw } = sent;
+    try {
+        return sanitise(JSON.parse(raw));
+    } catch {
+        return nonJSON(status, raw);
+    }
+}
+
+// send performs one request and returns { status, raw } with the body UNMASKED,
+// or { error } when no response arrived. Only api() and readStackEnv() call it:
+// anything else would hand a client real secret values (verify.mjs counts the
+// call sites).
+async function send(method, path, params, body, timeoutMs) {
     const url = new URL(path, API_URL);
     if (params) {
         for (const [k, v] of Object.entries(params)) {
@@ -310,22 +325,22 @@ async function api(method, path, params, body, timeoutMs = 30000) {
         res = await fetch(url.toString(), opts);
     } catch (err) {
         // Network-level failure (DNS, connection refused, timeout) — no response at all.
-        return { success: false, error: err.message, error_message: `API request failed: ${err.message}` };
+        return { error: { success: false, error: err.message, error_message: `API request failed: ${err.message}` } };
     }
-    // Response arrived. Read the body once as text, then try to parse it as JSON.
-    // On parse failure surface the HTTP status and a truncated text body rather than
-    // an opaque parse error — a 502/504 HTML page from the TLS proxy lands here.
-    // Never log bodies anywhere; responses can carry secrets.
-    const raw = await res.text();
-    try {
-        return sanitise(JSON.parse(raw));
-    } catch {
-        return {
-            success: false,
-            error_code: res.status,
-            error_message: `API returned a non-JSON response (HTTP ${res.status})${raw ? `: ${raw.slice(0, 500)}` : ""}`,
-        };
-    }
+    // Response arrived. Read the body once as text; callers parse it. Never log
+    // bodies anywhere; responses can carry secrets.
+    return { status: res.status, raw: await res.text() };
+}
+
+// A body that is not JSON: surface the HTTP status and a truncated text body
+// rather than an opaque parse error — a 502/504 HTML page from the TLS proxy
+// lands here.
+function nonJSON(status, raw) {
+    return {
+        success: false,
+        error_code: status,
+        error_message: `API returned a non-JSON response (HTTP ${status})${raw ? `: ${raw.slice(0, 500)}` : ""}`,
+    };
 }
 
 function text(data) {
@@ -342,7 +357,7 @@ function body(obj) {
 
 const server = new McpServer({
     name: "lattice",
-    version: "1.6.9",
+    version: "1.7.0",
 });
 
 // Overview
@@ -543,6 +558,141 @@ server.tool("lattice_update_stack", "Update stack configuration (name, descripti
     if (log_lines_per_minute !== undefined) body.log_lines_per_minute = log_lines_per_minute;
     const res = await api("PUT", `/admin/stacks/${id}`, null, body);
     return { content: text(res) };
+});
+
+// --- Stack env vars: change one key (APL-668) ---
+//
+// A stack's env_vars is one JSON object and PUT /admin/stacks/{id} replaces it
+// whole; secret_env_keys is a JSON array naming its secret keys. Changing one
+// key is therefore read-modify-write, and the read has to be UNMASKED: a masked
+// value written back would replace the real secret with "xx**********". So the
+// stack is read with send(), not api(), and its values never leave these
+// helpers — the tools report the key, whether it existed and its secret flag,
+// never a value. Nothing is cached; the race with a concurrent lattice-web edit
+// is the same one lattice-web itself has.
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function refusal(message) {
+    return { isError: true, content: [{ type: "text", text: message }] };
+}
+
+// Integers beyond 2^53 would come back changed from JSON.parse; refuse rather
+// than silently rewrite another key's value.
+function hasUnsafeNumber(node) {
+    if (typeof node === "number") return Number.isInteger(node) && !Number.isSafeInteger(node);
+    if (node !== null && typeof node === "object") return Object.values(node).some(hasUnsafeNumber);
+    return false;
+}
+
+// Returns { env, secret } (env: the stored object, real values; secret: Set of
+// key names) or { error } — an error result safe to return to the client.
+async function readStackEnv(id) {
+    const sent = await send("GET", `/admin/stacks/${id}`, null, null, 30000);
+    if (sent.error) return { error: refusal(JSON.stringify(sent.error, null, 2)) };
+    let parsed;
+    try {
+        parsed = JSON.parse(sent.raw);
+    } catch {
+        // Not nonJSON(status, raw): this body is unmasked, so none of it is echoed.
+        return { error: refusal(`Could not read stack ${id}: the API returned a non-JSON response (HTTP ${sent.status})`) };
+    }
+    if (!parsed || parsed.success === false || !parsed.data || typeof parsed.data !== "object") {
+        return { error: { isError: true, content: text(sanitise(parsed)) } };
+    }
+    const env = parseStoredJSON(parsed.data.env_vars, {});
+    if (env === null || typeof env !== "object" || Array.isArray(env)) {
+        return { error: refusal(`Refused: stack ${id}'s env_vars is not a JSON object, so one key cannot be changed without rewriting it. Fix it in lattice-web.`) };
+    }
+    if (hasUnsafeNumber(env)) {
+        return { error: refusal(`Refused: stack ${id}'s env_vars holds an integer too large to round-trip exactly; writing it back would change it. Edit this stack in lattice-web.`) };
+    }
+    const list = parseStoredJSON(parsed.data.secret_env_keys, []);
+    if (!Array.isArray(list) || list.some((k) => typeof k !== "string")) {
+        return { error: refusal(`Refused: stack ${id}'s secret_env_keys is not a JSON array of names; fix it in lattice-web first.`) };
+    }
+    return { env, secret: new Set(list.filter((k) => k !== "")) };
+}
+
+// A stored JSON-in-a-string field: null/absent/"" is `empty`, a string is
+// parsed, anything unparseable or of another type is null (the caller refuses).
+function parseStoredJSON(field, empty) {
+    if (field === null || field === undefined || field === "") return empty;
+    if (typeof field !== "string") return null;
+    try {
+        return JSON.parse(field);
+    } catch {
+        return null;
+    }
+}
+
+// PUTs the whole env object back, plus secret_env_keys only when the set of
+// secret keys changed (the API normalises it: sorted, de-duplicated, "" = none).
+async function writeStackEnv(id, env, before, after, summary) {
+    const put = { env_vars: JSON.stringify(env) };
+    const changed = before.size !== after.size || [...after].some((k) => !before.has(k));
+    if (changed) put.secret_env_keys = after.size ? JSON.stringify([...after].sort()) : "";
+    const res = await api("PUT", `/admin/stacks/${id}`, null, put);
+    if (!res || res.success === false) return { isError: true, content: text(res) };
+    return {
+        content: text({
+            success: true,
+            stack_id: id,
+            ...summary,
+            other_keys_unchanged: Object.keys(env).filter((k) => k !== summary.key).length,
+            applies: "on the next deploy (lattice_deploy_stack); running containers keep their old environment until then",
+        }),
+    };
+}
+
+server.tool("lattice_set_stack_env_var", "Set ONE env var on a stack, adding or overwriting it, and optionally mark or unmark it secret. Every other key and its value are kept exactly as stored (the stack is read and written back inside this server; values are never echoed). Takes effect on the next deploy — call lattice_deploy_stack. Refuses a value carrying this server's mask (**********) or Lattice's (***). For global vars use lattice_update_env_var", {
+    id: z.number().int().describe("Stack ID"),
+    key: z.string().describe("Env var name: letters, digits and underscores, not starting with a digit"),
+    value: z.string().describe("New value, stored as a string. Never echoed back"),
+    is_secret: z.boolean().optional().describe("true marks the key secret (masked for non-admins and in this server's output), false unmarks it. Omit to keep its current flag; a new key is not secret"),
+}, async ({ id, key, value, is_secret }) => {
+    if (!ENV_NAME.test(key)) return refusal(`Refused: "${key}" is not a valid env var name (letters, digits and underscores, not starting with a digit).`);
+    const refused = refuseMasked({ value });
+    if (refused) return refused;
+    if (value === "***") {
+        return refusal('Refused: "***" is Lattice\'s own secret mask — the API treats it as "keep the stored value", so this would silently change nothing.');
+    }
+    const cur = await readStackEnv(id);
+    if (cur.error) return cur.error;
+    const existed = Object.hasOwn(cur.env, key);
+    const wasSecret = cur.secret.has(key);
+    const nowSecret = is_secret ?? wasSecret;
+    // A computed key in a literal defines an own property even for "__proto__";
+    // an existing key keeps its position.
+    const env = { ...cur.env, [key]: value };
+    const secret = new Set(cur.secret);
+    if (nowSecret) secret.add(key);
+    else secret.delete(key);
+    return writeStackEnv(id, env, cur.secret, secret, {
+        key,
+        action: existed ? "overwritten" : "added",
+        existed,
+        was_secret: wasSecret,
+        is_secret: nowSecret,
+    });
+});
+
+server.tool("lattice_unset_stack_env_var", "Remove ONE env var from a stack (and its secret flag). Every other key and its value are kept exactly as stored; values are never echoed. Takes effect on the next deploy — call lattice_deploy_stack. A compose ${KEY} reference to it then resolves from global env vars or fails to interpolate", {
+    id: z.number().int().describe("Stack ID"),
+    key: z.string().describe("Env var name to remove"),
+}, async ({ id, key }) => {
+    if (!ENV_NAME.test(key)) return refusal(`Refused: "${key}" is not a valid env var name (letters, digits and underscores, not starting with a digit).`);
+    const cur = await readStackEnv(id);
+    if (cur.error) return cur.error;
+    const existed = Object.hasOwn(cur.env, key);
+    const wasSecret = cur.secret.has(key);
+    if (!existed && !wasSecret) {
+        return { content: text({ success: true, stack_id: id, key, action: "none", existed: false, note: "No such key on this stack; nothing was written" }) };
+    }
+    const env = Object.fromEntries(Object.entries(cur.env).filter(([k]) => k !== key));
+    const secret = new Set(cur.secret);
+    secret.delete(key);
+    return writeStackEnv(id, env, cur.secret, secret, { key, action: "removed", existed, was_secret: wasSecret });
 });
 
 // Container actions

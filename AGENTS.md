@@ -2,7 +2,7 @@
 
 > `lattice-mcp` is the **Model Context Protocol server for Lattice**, the container
 > orchestration platform that runs every `appleby.cloud` service. It exposes the
-> `lattice-api` admin surface to Claude Code as **147 typed tools** — workers, stacks,
+> `lattice-api` admin surface to Claude Code as **149 typed tools** — workers, stacks,
 > containers, deployments, databases, automations, registries, networks, volumes and instance
 > config.
 > This file orients any agent/worker before touching code in this repo.
@@ -43,8 +43,9 @@ Those live in [`lattice-api`](https://github.com/aidenappl/lattice-api) and
 
 | Path | Role |
 |------|------|
-| `index.js` | Everything: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 147 `server.tool(...)` registrations, transport connect. |
-| `verify.mjs` | `npm test` — static checks: syntax, duplicate tool names, doc counts, version consistency, `sanitise()` wiring. |
+| `index.js` | Everything: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 149 `server.tool(...)` registrations, transport connect. |
+| `verify.mjs` | `npm test` (first half) — static checks: syntax, duplicate tool names, doc counts, version consistency, `sanitise()` wiring, `send()` call sites. |
+| `test/stack-env.test.mjs` | `npm test` (second half) — behaviour tests for the stack env tools: spawns `index.js` over stdio against an in-process mock of `GET`/`PUT /admin/stacks/{id}`. |
 | `package.json` | npm metadata. `bin.lattice-mcp` → `index.js`, so `npx lattice-mcp` works. |
 | `README.md` | User-facing setup + full tool table. |
 | `AGENTS.md` | This file. |
@@ -58,7 +59,8 @@ banner group**; do not append to the bottom.
 There is no `Devfile.yaml` and no `dev` CLI wiring here — it is a single script.
 
 ```bash
-node --check index.js          # syntax gate — the only static check that exists
+node --check index.js          # syntax gate
+npm test                       # verify.mjs (static) + test/*.test.mjs (behaviour, mocked API)
 npm install                    # needed before running locally (deps are not vendored)
 node index.js --setup          # interactive: writes the lattice block into ~/.mcp.json
 LATTICE_API_URL=... LATTICE_API_TOKEN=... node index.js   # run the server on stdio
@@ -99,6 +101,13 @@ and supply the real token.
   JSON (e.g. a 502/504 HTML page from the TLS proxy) returns
   `{success:false, error_code: <http status>, error_message: "API returned a non-JSON response …"}`
   with a truncated body — bodies are never logged, only returned, since they can carry secrets.
+- **`send()`** is the fetch underneath `api()` and returns the body **unmasked**. Tools never
+  call it. Its one other caller is `readStackEnv()`, the read half of
+  `lattice_set_stack_env_var` / `lattice_unset_stack_env_var`: a stack's `env_vars` is one JSON
+  object that `PUT /admin/stacks/{id}` replaces whole, so changing one key means reading real
+  values and writing them all back (a masked read would write `xx**********` over every
+  secret). Those values stay inside the helpers; the tools return only the key, whether it
+  existed and its secret flag. `verify.mjs` fails if `send()` gains a third caller.
 - **`body(obj)`** strips `undefined` keys. **Always use it on PUT/PATCH tools.** The API treats
   a present-but-null field as an explicit clear, so forwarding raw `{...fields}` on an update
   would wipe every field the caller didn't pass.
@@ -140,7 +149,7 @@ Before 1.6.5 `ENCRYPTION_KEY: ${ENCRYPTION_KEY}` read back as `${**********`.
 **Write guard (`refuseMasked`).** Every write tool that takes a field this server masks on read —
 `lattice_update_stack_compose` / `lattice_import_compose` (`compose_yaml`), `lattice_create_stack`
 / `lattice_create_container` / `lattice_update_container` (`env_vars`), `lattice_create_env_var` /
-`lattice_update_env_var` (`value`) — returns an `isError` result, without calling the API, when
+`lattice_update_env_var` / `lattice_set_stack_env_var` (`value`) — returns an `isError` result, without calling the API, when
 the field contains the mask tail `**********`. Lattice cannot detect it (its own mask is `***`, and
 `mergeMaskedEnvVars` only understands that), so a read-edit-write round trip would silently store
 the literal mask over the real secret. Skipped under `LATTICE_ALLOW_SECRET_VALUES=1`.
@@ -194,7 +203,7 @@ comment); every bolded row corresponds to a `// ───` banner group and matc
 |-------|-------|-------|
 | Overview & health | 3 | `lattice_overview`, `lattice_health` (`GET /admin/health`, needs lattice-api with APL-15), `lattice_get_version` |
 | Workers | 3 + 4 actions | list/get/metrics; reboot, upgrade, stop-all, start-all |
-| Stacks | 2 + 5 actions | list/get; deploy, restart, stop, start, update |
+| Stacks | 2 + 7 actions | list/get; deploy, restart, stop, start, update; set/unset one env var |
 | Containers | 5 + 8 actions | list/get/logs/log volume/lifecycle; start, stop, restart, kill, pause, unpause, remove, recreate. (`lattice_get_container_metrics` is *not* here — it lives under **Discovery & diagnostics**.) |
 | Deployments | 4 | list/get/logs, rollback. (`lattice_approve_deployment` is *not* here — it lives under **Stacks — lifecycle, compose & deploy tokens**.) |
 | Instance self-update | 2 | `lattice_update_api`, `lattice_update_web` — tell the API/web container to pull its latest image and redeploy itself |
@@ -327,6 +336,20 @@ dedicated rule (see *Sensitive value masking*).
 not. A scan of every stack, container and global env var for high-entropy values that survive
 masking now finds only public identifiers (OAuth client IDs, app/account IDs).
 
+**1.7.0** (APL-668): `lattice_set_stack_env_var {id, key, value, is_secret?}` and
+`lattice_unset_stack_env_var {id, key}` change exactly one key of a stack's `env_vars` (and its
+entry in `secret_env_keys`). Until now no tool could: `lattice_update_env_var` is global-only and
+`lattice_update_stack` has no `env_vars`, so fixing one value on stack 47 (APL-640) needed
+lattice-web. The tools read the stack unmasked through `send()`, change one key and `PUT` the
+whole object back; every other key keeps its value and JSON type. `secret_env_keys` is sent only
+when the set of secret keys changed (`""` when the last one goes). They refuse a bad name
+(`[A-Za-z_][A-Za-z0-9_]*`), a value carrying either mask (`**********`, or Lattice's `***`, which
+the API reads as "keep the stored value"), an `env_vars` that is not a JSON object, and an integer
+beyond 2^53, which would not round-trip. Responses never contain a value. Changes apply on the
+next `lattice_deploy_stack`. `api()` was split so the fetch lives in `send()`; `api()`'s behaviour
+is unchanged. `npm test` now also runs `test/stack-env.test.mjs` (set, overwrite, unset, secret
+flag, mask refusal, preservation of other keys, against a mocked API). Tool count 147 → 149.
+
 **1.6.9** (lattice-api APL-120 / APL-121): new `lattice_get_container_log_volume`
 (`GET /admin/container-logs/volume`, `days` 1–7, `limit` ≤ 500): lines and message bytes stored per
 container per UTC day, to find what fills `container_logs`. `lattice_update_stack` takes
@@ -456,7 +479,7 @@ container and volume on disk.
 - **Never hardcode a token, URL or hostname.** Everything comes from env.
 - **Never log request or response bodies.** Responses routinely contain env vars, registry
   credentials and database passwords — do not add convenience logging anywhere in `api()`.
-- **Never weaken `sanitise()`.** It must stay recursive, applied centrally in `api()`, and on by
+- **Never weaken `sanitise()`.** It must stay recursive, applied centrally in `api()` (the stack env tools' `send()` read is the one exception, and never returns a value), and on by
   default. Masking is the only thing standing between an admin token's responses and a
   permanent transcript. If a tool needs real values, the answer is
   `LATTICE_ALLOW_SECRET_VALUES=1` in that server's env, not an exemption in the code.
@@ -504,7 +527,8 @@ wrong enum values, or parameters the handler ignores.
 nested fixture (objects inside arrays inside objects, an `env_vars` blob, a `compose_yaml`
 string) through `sanitise()` and assert no live value survives at any depth. `npm test` checks
 statically that `api()` still calls `sanitise()`, but it cannot check that the field lists are
-still right.
+still right. If you touched `send()`, `readStackEnv()` or the stack env tools, `npm test`'s
+`test/stack-env.test.mjs` must pass; it asserts no response echoes a value.
 
 **Never report work complete on the strength of `tools/list` alone.**
 

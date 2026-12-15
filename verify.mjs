@@ -118,6 +118,13 @@ if (pkg.version && !agents.includes(`**${pkg.version}**`)) {
 if (!/return sanitise\(JSON\.parse\(raw\)\)/.test(source)) {
     fail("api() no longer passes its parsed response through sanitise() — every tool now leaks secrets");
 }
+// send() returns bodies UNMASKED. Its only legitimate callers are api() (which
+// sanitises) and readStackEnv() (which keeps values inside the stack env tools).
+// A third caller is a tool that can hand a client real secrets.
+const sendCalls = [...source.matchAll(/await send\(/g)].length;
+if (sendCalls !== 2) {
+    fail(`send() (unmasked) is called ${sendCalls} times; expected exactly 2 (api() and readStackEnv()) — route new callers through api()`);
+}
 if (!/function sanitise\(/.test(source) || !/function mask\(/.test(source)) {
     fail("sanitise()/mask() are missing from index.js");
 }
@@ -257,6 +264,6 @@ console.log(`✓ version ${pkg.version} consistent across package.json, index.js
 console.log(`✓ ${toolCount} tools registered, no duplicates, all lattice_-prefixed`);
 console.log(`✓ README.md and AGENTS.md agree on the tool count`);
 console.log(`✓ every tool appears in the README tool tables`);
-console.log(`✓ sanitise() is wired into api() and masking defaults to on`);
+console.log(`✓ sanitise() is wired into api() and masking defaults to on; send() has only its 2 known callers`);
 console.log(`✓ automation webhook tokens and http_request configs are masked`);
 console.log(`✓ ${maskingCases} masking behaviour cases pass (names, provider keys, connection strings)`);
