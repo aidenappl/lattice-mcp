@@ -8,7 +8,7 @@ Model Context Protocol server for [Lattice](https://github.com/aidenappl/lattice
 
 ## Overview
 
-`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **147 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
+`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **149 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
 
 Once configured, ask Claude Code things like:
 
@@ -103,7 +103,7 @@ is masked in place: `postgres://app:hu**********@db:5432/app`.
 Interpolation references (`${ENCRYPTION_KEY}`, `$NAME`) are names, not values, and are left
 readable — only a `${NAME:-default}`'s default can be masked. Masked output is also guarded on the
 way back in: compose, env-var and container write tools **refuse** any input containing the mask
-tail `**********`, so editing a compose you read through this server can never write the mask
+tail `**********` (`lattice_set_stack_env_var` also refuses Lattice's own `***`), so editing a compose you read through this server can never write the mask
 over a real secret. Edit secrets in lattice-web.
 
 This server authenticates as a Lattice **admin**, and the API only masks global env vars
@@ -118,15 +118,15 @@ Set `LATTICE_ALLOW_SECRET_VALUES=1` to turn masking off if you genuinely need a 
 |---------|--------------|
 | `node index.js --setup` | Interactive setup — writes the `lattice` block into `~/.mcp.json` |
 | `npm install` | Install dependencies (not vendored) |
-| `node --check index.js` | Syntax gate — the only static check that exists |
+| `node --check index.js` | Syntax gate |
 | `LATTICE_API_URL=… LATTICE_API_TOKEN=… node index.js` | Run the server on stdio |
-| `grep -c 'server.tool(' index.js` | Confirm the tool count (should be 147) |
-| `npm test` | `verify.mjs` — syntax, duplicate names, doc counts, version consistency, masking wiring |
+| `grep -c 'server.tool(' index.js` | Confirm the tool count (should be 149) |
+| `npm test` | `verify.mjs` (syntax, duplicate names, doc counts, version consistency, masking wiring) + `test/stack-env.test.mjs` (stack env tools against a mocked API) |
 | `npm publish` | Publish to npm — **this is deployment** (requires 2FA passkey from an interactive terminal) |
 
 ## Tools
 
-All 147 tools, grouped as they appear in `index.js`. ⚠️ marks destructive tools; their descriptions state the blast radius.
+All 149 tools, grouped as they appear in `index.js`. ⚠️ marks destructive tools; their descriptions state the blast radius.
 
 ### Overview & health
 | Tool | Description |
@@ -156,6 +156,8 @@ All 147 tools, grouped as they appear in `index.js`. ⚠️ marks destructive to
 | `lattice_stop_stack` | Stop all containers in a stack |
 | `lattice_start_stack` | Start all containers in a stack |
 | `lattice_update_stack` | Update stack configuration (incl. `image_prune_keep`) |
+| `lattice_set_stack_env_var` | Add or overwrite ONE stack env var (and its secret flag), keeping every other key; never echoes values; applies on the next deploy |
+| `lattice_unset_stack_env_var` | Remove ONE stack env var (and its secret flag), keeping every other key; applies on the next deploy |
 
 ### Containers
 | Tool | Description |
@@ -355,7 +357,8 @@ Everything lives in one file:
 
 | Path | Role |
 |------|------|
-| `index.js` | The whole server: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 147 `server.tool(...)` registrations, transport connect. |
+| `index.js` | The whole server: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 149 `server.tool(...)` registrations, transport connect. |
+| `verify.mjs`, `test/` | `npm test`: static checks, then behaviour tests against a mocked API. |
 | `package.json` | npm metadata; `bin.lattice-mcp` → `index.js`. |
 | `AGENTS.md` | Contributor/agent guide — conventions, handler contracts, verification. |
 | `README.md` | This file. |

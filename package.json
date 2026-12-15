@@ -1,6 +1,6 @@
 {
   "name": "lattice-mcp",
-  "version": "1.6.9",
+  "version": "1.7.0",
   "description": "MCP server for Lattice container orchestration platform",
   "type": "module",
   "main": "index.js",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node verify.mjs"
+    "test": "node verify.mjs && node --test test/stack-env.test.mjs"
   },
   "keywords": [
     "mcp",
