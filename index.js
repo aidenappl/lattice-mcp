@@ -357,7 +357,7 @@ function body(obj) {
 
 const server = new McpServer({
     name: "lattice",
-    version: "1.7.0",
+    version: "1.8.0",
 });
 
 // Overview
@@ -1727,6 +1727,107 @@ server.tool("lattice_test_webhook", "Send a test payload to a webhook to verify 
     id: z.number().describe("Webhook ID"),
 }, async ({ id }) => {
     const res = await api("POST", `/admin/webhooks/${id}/test`);
+    return { content: text(res) };
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Servers (Hyper-V hosts running lattice-host, APL-921) — read-only + refresh
+// ─────────────────────────────────────────────────────────────────────────────
+// Join tokens, settings (PATCH), maintenance, alert snoozes and delete are not
+// tools on purpose: lattice-api serves them only to a session-authenticated
+// admin (or editor, for maintenance/snoozes, which are human decisions), never
+// an API token like this server's.
+
+const SERVER_RANGES = ["1h", "6h", "24h", "7d", "30d", "180d", "2y"];
+
+server.tool("lattice_list_servers", "List servers (Windows Hyper-V hosts enrolled with lattice-host): name, OS, hypervisor, agent version, connected, maintenance, settings. Start here to find a server id. Servers are not workers: worker VMs run on them", {}, async () => {
+    const res = await api("GET", "/admin/servers");
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server", "Get one server with its live sample (CPU/RAM/disk/net from the last ~15 s, null when the agent is not connected) and its capacity summary (allocatable vs Lattice-managed vs unmanaged vCPU/RAM)", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server_inventory", "Get a server's hardware and OS inventory as last reported: CPU, DIMM slots, disks (wear, temperature, health), NICs, vSwitches, OS build, Hyper-V version. null with a message when the host has not reported yet", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/inventory`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server_health", "Get a server's health checks (services, event-log errors, disk/RAID, Hyper-V state…), each with status ok/warn/crit/unknown and its evidence", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/health`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server_metrics", "Get a server's host and per-volume metric history. Resolution follows the range: 1m up to 6h, 5m for 24h/7d, 1h beyond", {
+    id: z.number().describe("Server ID"),
+    range: z.enum(SERVER_RANGES).optional().describe("How far back (default 6h)"),
+}, async ({ id, range }) => {
+    const res = await api("GET", `/admin/servers/${id}/metrics`, { range });
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server_updates", "Get a server's Windows updates: pending (with classification/severity), install history (with failures), and the latest check status (reboot pending, licence, Defender)", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/updates`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server_capacity", "Get a server's raw capacity report (VMs, volumes, switches, golden images) and the computed summary (allocatable, managed, unmanaged, reserve)", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/capacity`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_list_server_vms", "List the VMs Hyper-V reports on a server, Lattice-managed (lattice_vm_id set, from the VM's Notes) and unmanaged alike, with state and size. hv_id is the key for lattice_get_vm_metrics", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/vms`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_vm_metrics", "Get per-VM metric history on a server (CPU, RAM, disk I/O, network): one VM by its Hyper-V id, or every VM when hv_id is omitted — the way to find a noisy neighbour", {
+    id: z.number().describe("Server ID"),
+    hv_id: z.string().optional().describe("Hyper-V VM id from lattice_list_server_vms; omit for all VMs"),
+    range: z.enum(SERVER_RANGES).optional().describe("How far back (default 6h)"),
+}, async ({ id, hv_id, range }) => {
+    const res = await api("GET", `/admin/servers/${id}/vms/${encodeURIComponent(hv_id || "all")}/metrics`, { range });
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_capacity_forecast", "Get a server's capacity forecast: days until each volume is full (from the trend), RAM headroom, and how many workers of each size still fit", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/forecast`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_server_alerts", "Get the alert conditions that hold on a server now (each marked snoozed or not), its active snoozes and maintenance window. This is the server's event/alert view; history lives in Monitor (zone appleby)", {
+    id: z.number().describe("Server ID"),
+}, async ({ id }) => {
+    const res = await api("GET", `/admin/servers/${id}/alerts`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_get_fleet_updates", "Get pending updates and reboot status across the fleet: every server (Windows Update) and every worker (apt): pending, security_pending, critical_pending, reboot status", {}, async () => {
+    const res = await api("GET", "/admin/updates");
+    return { content: text(res) };
+});
+
+server.tool("lattice_refresh_server", "Ask a server's agent to report one area now instead of on its schedule (needs editor). Read the result a few seconds later with the matching get tool. 409 when the server is not connected", {
+    id: z.number().describe("Server ID"),
+    what: z.enum(["inventory", "health", "updates", "capacity"]).describe("What to re-collect"),
+}, async ({ id, what }) => {
+    const res = await api("POST", `/admin/servers/${id}/refresh`, undefined, { what });
     return { content: text(res) };
 });
 
