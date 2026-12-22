@@ -367,7 +367,7 @@ Ask the user before planning, creating or destroying, and show them the plan. Re
 | `lattice_get_vm` | One VM: status, provisioning steps, console tail |
 | `lattice_plan_vm` | Placement and fit for a new worker VM, returns a `plan_id` (editor; tokens need `vms:plan`) |
 | `lattice_create_vm` | Create from a `plan_id`; `reason` and `ref` required (admin; tokens need `vms:create`) |
-| `lattice_destroy_vm` | Destroy a VM; `reason` required (admin; tokens need `vms:destroy` and must own it) |
+| `lattice_destroy_vm` | Destroy a VM; `reason` required (admin; tokens need `vms:destroy:own` and must own it) |
 
 ### Users & instance configuration
 | Tool | Description |

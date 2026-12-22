@@ -1891,7 +1891,7 @@ server.tool("lattice_create_vm", `Create the worker VM a plan described. Needs a
     return vmResult(await api("POST", "/admin/vms", null, { plan_id, reason, ref }));
 });
 
-server.tool("lattice_destroy_vm", `Destroy a worker VM and its disk. Irreversible. Needs admin (tokens: the vms:destroy scope, and only VMs that token created: not_owner otherwise). ${ASK_FIRST} Refused with 409 and data.stacks while its worker still runs stacks`, {
+server.tool("lattice_destroy_vm", `Destroy a worker VM and its disk. Irreversible. Needs admin (tokens: the vms:destroy:own scope, and only VMs that token created: not_owner otherwise). ${ASK_FIRST} Refused with 409 and data.stacks while its worker still runs stacks`, {
     id: z.number().describe("VM ID"),
     reason: z.string().min(1).describe("Why it is being destroyed. Tell the user; lattice-api's DELETE takes no body, so it is echoed in the result, not stored"),
 }, async ({ id, reason }) => {
