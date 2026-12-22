@@ -8,7 +8,7 @@ Model Context Protocol server for [Lattice](https://github.com/aidenappl/lattice
 
 ## Overview
 
-`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **162 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
+`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **168 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
 
 Once configured, ask Claude Code things like:
 
@@ -76,6 +76,7 @@ Restart Claude Code after setup so the new server and tools are picked up.
 |----------|----------|-------------|
 | `LATTICE_API_URL` | Yes | Lattice API base URL |
 | `LATTICE_API_TOKEN` | Yes | Bearer token for authentication (sent on every request) |
+| `LATTICE_AGENT_SESSION` | No | Sent as `X-Agent-Session` so lattice-api's VM audit trail records which agent session acted. Falls back to `RELAY_AGENT_ID` (set by relay); unset sends nothing |
 | `LATTICE_ALLOW_SECRET_VALUES` | No | Set to `1` to disable secret masking in responses |
 
 ## Secret values are masked
@@ -355,6 +356,18 @@ Windows Hyper-V hosts enrolled with lattice-host. Read-only, plus a refresh. Joi
 | `lattice_get_server_alerts` | Current alert conditions, snoozes, maintenance |
 | `lattice_get_fleet_updates` | Pending updates and reboots across servers and workers |
 | `lattice_refresh_server` | Ask the host to report inventory/health/updates/capacity now (editor) |
+
+### VMs
+Ask the user before planning, creating or destroying, and show them the plan. Refusals (error_code 4101–4111) come back verbatim with `data.code` and their numbers.
+
+| Tool | Description |
+|------|-------------|
+| `lattice_list_vm_presets` | VM size presets (S/M/L) |
+| `lattice_list_vms` | Worker VMs Lattice manages, filter by server/status |
+| `lattice_get_vm` | One VM: status, provisioning steps, console tail |
+| `lattice_plan_vm` | Placement and fit for a new worker VM, returns a `plan_id` (editor; tokens need `vms:plan`) |
+| `lattice_create_vm` | Create from a `plan_id`; `reason` and `ref` required (admin; tokens need `vms:create`) |
+| `lattice_destroy_vm` | Destroy a VM; `reason` required (admin; tokens need `vms:create` or `vms:destroy:own` and must own it) |
 
 ### Users & instance configuration
 | Tool | Description |

@@ -2,7 +2,7 @@
 
 > `lattice-mcp` is the **Model Context Protocol server for Lattice**, the container
 > orchestration platform that runs every `appleby.cloud` service. It exposes the
-> `lattice-api` admin surface to Claude Code as **162 typed tools** — workers, stacks,
+> `lattice-api` admin surface to Claude Code as **168 typed tools** — workers, stacks,
 > containers, deployments, databases, automations, registries, networks, volumes and instance
 > config.
 > This file orients any agent/worker before touching code in this repo.
@@ -219,6 +219,7 @@ comment); every bolded row corresponds to a `// ───` banner group and matc
 | **Containers — definition CRUD** | **3** | `lattice_create_container`, `lattice_update_container`, `lattice_delete_container` |
 | **Workers — registration, tokens, volumes, networks** | **16** | worker create/update/delete, `lattice_get_worker_container_stats`, worker-token ×3, volume ×3, worker-network ×3, `lattice_list_all_networks`, `lattice_delete_network`, `lattice_force_remove_container` |
 | **Global env vars, templates, webhooks** | **12** | env-var CRUD (4), template list/create/delete (3), webhook list/create/update/delete/test (5) |
+| **VMs** | **6** | `lattice_list_vm_presets`, `lattice_list_vms`, `lattice_get_vm`, `lattice_plan_vm` (editor), `lattice_create_vm` (admin), `lattice_destroy_vm` (admin) |
 | **Servers** | **13** | `lattice_list_servers`, `lattice_get_server`, `lattice_get_server_inventory`, `lattice_get_server_health`, `lattice_get_server_metrics`, `lattice_get_server_updates`, `lattice_get_server_capacity`, `lattice_list_server_vms`, `lattice_get_vm_metrics`, `lattice_get_capacity_forecast`, `lattice_get_server_alerts`, `lattice_get_fleet_updates`, `lattice_refresh_server` (editor) |
 | **Users & instance configuration** | **11** | user CRUD (4); SSO get/update (2); SMTP get/update/test (3); notification-prefs get/update (2) |
 
@@ -351,6 +352,31 @@ beyond 2^53, which would not round-trip. Responses never contain a value. Change
 next `lattice_deploy_stack`. `api()` was split so the fetch lives in `send()`; `api()`'s behaviour
 is unchanged. `npm test` now also runs `test/stack-env.test.mjs` (set, overwrite, unset, secret
 flag, mask refusal, preservation of other keys, against a mocked API). Tool count 147 → 149.
+
+**1.9.0** (APL-929 / APL-930, lattice-api PR #62): VM tools over `/admin/vms*`, read from
+`routers/HandleVMs.router.go`, `routers/vm_agent_guard.go` and `middleware/auth.go`
+(`RequireVMScope`). Tool count 162 → 168: `lattice_list_vm_presets`, `lattice_list_vms`,
+`lattice_get_vm`, `lattice_plan_vm`, `lattice_create_vm`, `lattice_destroy_vm`.
+
+- Every request carries `X-Agent-Session` from `LATTICE_AGENT_SESSION`, else `RELAY_AGENT_ID`
+  (omitted when neither is set). lattice-api keeps only `[A-Za-z0-9._:@/-]`, max 128, and records
+  it on VM audit rows and `vm.agent_create` events.
+- Plan/create/destroy descriptions say: "Ask the user before calling and show them the plan; a yes
+  in chat never raises the token's quota."
+- `lattice_plan_vm` sends `server_id: "auto"` when omitted (the handler's default too).
+  `lattice_create_vm` requires `plan_id`, `reason` and `ref` (the API requires `ref` only for
+  tokens, error 4110, but this server always is one).
+- VM tools return failures **verbatim and flagged `isError`** (`vmResult`): agent refusals are
+  error_code 4101 scope_missing (`data.needed`), 4102 quota_exceeded (`data.remaining`,
+  `exceeded`), 4103 provisioning_disabled (`data.scope` global|server), 4104 rate_limited
+  (`data.retry_after` s; 3 creates/token/hour), 4105 circuit_open (`data.until`), 4106 not_owner,
+  4107 spec_drift, 4108 plan_expired, 4109 host_limit, 4110 ref_required, 4111 image_not_allowed.
+  Destroy of a VM whose worker runs stacks is a 409 with `data.stacks`.
+- `lattice_destroy_vm`'s `reason` is required but **not stored**: `DELETE /admin/vms/{id}` reads no
+  body or query, so the tool echoes it back for the transcript. Follow-up for lattice-api.
+- **Deliberately not tools:** quotas (`/api-tokens/{id}/vm-quota`), the agent kill switch and host
+  share (`/settings/vm-agent-provisioning`) — PUT is `RequireSessionAdmin`, a token can't raise its
+  own limits; resize, start, stop and retry; maintenance. Those are human calls in lattice-web.
 
 **1.8.0** (APL-926, lattice-api v1.11.0 / APL-921 phase 1): read-only Servers tools over
 `/admin/servers*` and `/admin/updates`, read from `routers/HandleServers.router.go` and
