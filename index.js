@@ -50,6 +50,10 @@ if (process.argv.includes("--setup")) {
 
 const API_URL = process.env.LATTICE_API_URL;
 const API_TOKEN = process.env.LATTICE_API_TOKEN;
+// Which agent session is acting, for the VM audit trail (X-Agent-Session).
+// LATTICE_AGENT_SESSION wins; otherwise the relay agent id the harness sets.
+// lattice-api keeps only letters, digits and . _ : @ / - (max 128).
+const AGENT_SESSION = process.env.LATTICE_AGENT_SESSION || process.env.RELAY_AGENT_ID || "";
 
 if (!API_URL || !API_TOKEN) {
     console.error("LATTICE_API_URL and LATTICE_API_TOKEN are required.");
@@ -313,6 +317,7 @@ async function send(method, path, params, body, timeoutMs) {
         method,
         headers: {
             Authorization: `Bearer ${API_TOKEN}`,
+            ...(AGENT_SESSION ? { "X-Agent-Session": AGENT_SESSION } : {}),
         },
         signal: AbortSignal.timeout(timeoutMs),
     };
@@ -357,7 +362,7 @@ function body(obj) {
 
 const server = new McpServer({
     name: "lattice",
-    version: "1.8.0",
+    version: "1.9.0",
 });
 
 // Overview
@@ -1829,6 +1834,71 @@ server.tool("lattice_refresh_server", "Ask a server's agent to report one area n
 }, async ({ id, what }) => {
     const res = await api("POST", `/admin/servers/${id}/refresh`, undefined, { what });
     return { content: text(res) };
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VMs (APL-930 / APL-929): worker VMs on Lattice servers
+// ─────────────────────────────────────────────────────────────────────────────
+// Left out on purpose: quotas, the agent kill switch and host share (session
+// admin only, the API answers 4031 to tokens), resize, start/stop/retry and
+// maintenance. Those are human decisions made in lattice-web.
+
+const ASK_FIRST = "Ask the user before calling and show them the plan; a yes in chat never raises the token's quota.";
+
+// Agent refusals (error_code 4101-4111) carry data.code and the numbers to act
+// on (remaining quota, retry_after, until, ...). Return them verbatim, flagged
+// as an error, so the caller reports the API's words instead of guessing.
+function vmResult(res) {
+    if (res && res.success === false) return { isError: true, content: text(res) };
+    return { content: text(res) };
+}
+
+server.tool("lattice_list_vm_presets", "List the VM size presets (S/M/L: vCPU, RAM MB, disk GB) lattice_plan_vm accepts", {}, async () => {
+    return vmResult(await api("GET", "/admin/vms/presets"));
+});
+
+server.tool("lattice_list_vms", "List worker VMs Lattice manages: server, spec, status, worker, who created them. Destroyed VMs only with include_destroyed", {
+    server_id: z.number().optional().describe("Only VMs on this server"),
+    status: z.string().optional().describe("Comma-separated statuses, e.g. 'running,failed'"),
+    include_destroyed: z.boolean().optional().describe("Include destroyed VMs"),
+}, async ({ server_id, status, include_destroyed }) => {
+    return vmResult(await api("GET", "/admin/vms", { server_id, status, include_destroyed: include_destroyed ? "true" : undefined }));
+});
+
+server.tool("lattice_get_vm", "Get one VM: status, provisioning steps, worker and the (redacted) console tail. Poll this after lattice_create_vm to follow provisioning", {
+    id: z.number().describe("VM ID"),
+}, async ({ id }) => {
+    return vmResult(await api("GET", `/admin/vms/${id}`));
+});
+
+server.tool("lattice_plan_vm", `Plan a worker VM without creating anything: placement, fit (fits / fits with overcommit / doesn't fit), alternatives, and a plan_id that expires. Needs editor (tokens: the vms:plan scope). ${ASK_FIRST} Refusals come back verbatim with error_code 4101-4111 and data.code (scope_missing, quota_exceeded, provisioning_disabled, circuit_open, host_limit, image_not_allowed) plus their data`, {
+    image: z.string().describe("Golden image name on the host, e.g. 'ubuntu-2404'"),
+    server_id: z.union([z.number(), z.literal("auto")]).optional().describe("Server ID, or 'auto' (default) to let Lattice place it"),
+    preset: z.string().optional().describe("Preset name (lattice_list_vm_presets); explicit vcpu/ram_mb/disk_gb override it"),
+    vcpu: z.number().int().optional().describe("vCPUs"),
+    ram_mb: z.number().int().optional().describe("RAM in MB"),
+    disk_gb: z.number().int().optional().describe("Disk in GB"),
+    name: z.string().optional().describe("VM name (default generated)"),
+}, async (args) => {
+    return vmResult(await api("POST", "/admin/vms/plan", null, body({ ...args, server_id: args.server_id ?? "auto" })));
+});
+
+server.tool("lattice_create_vm", `Create the worker VM a plan described. Needs admin (tokens: the vms:create scope). ${ASK_FIRST} Idempotent on plan_id. Refusals come back verbatim with their data: quota_exceeded (data.remaining), rate_limited (data.retry_after s), circuit_open (data.until), provisioning_disabled, spec_drift, plan_expired (plan again), ref_required, host_limit`, {
+    plan_id: z.string().describe("plan_id from lattice_plan_vm"),
+    reason: z.string().min(1).describe("Why this VM is needed (audit log)"),
+    ref: z.string().min(1).describe("What it is for: a task, ticket or PR reference (audit log)"),
+}, async ({ plan_id, reason, ref }) => {
+    return vmResult(await api("POST", "/admin/vms", null, { plan_id, reason, ref }));
+});
+
+server.tool("lattice_destroy_vm", `Destroy a worker VM and its disk. Irreversible. Needs admin (tokens: the vms:destroy scope, and only VMs that token created: not_owner otherwise). ${ASK_FIRST} Refused with 409 and data.stacks while its worker still runs stacks`, {
+    id: z.number().describe("VM ID"),
+    reason: z.string().min(1).describe("Why it is being destroyed. Tell the user; lattice-api's DELETE takes no body, so it is echoed in the result, not stored"),
+}, async ({ id, reason }) => {
+    const res = await api("DELETE", `/admin/vms/${id}`);
+    const out = vmResult(res);
+    out.content.push({ type: "text", text: `reason (not recorded by the API): ${reason}` });
+    return out;
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
