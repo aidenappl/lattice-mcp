@@ -2,7 +2,7 @@
 
 > `lattice-mcp` is the **Model Context Protocol server for Lattice**, the container
 > orchestration platform that runs every `appleby.cloud` service. It exposes the
-> `lattice-api` admin surface to Claude Code as **149 typed tools** — workers, stacks,
+> `lattice-api` admin surface to Claude Code as **162 typed tools** — workers, stacks,
 > containers, deployments, databases, automations, registries, networks, volumes and instance
 > config.
 > This file orients any agent/worker before touching code in this repo.
@@ -43,9 +43,10 @@ Those live in [`lattice-api`](https://github.com/aidenappl/lattice-api) and
 
 | Path | Role |
 |------|------|
-| `index.js` | Everything: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 149 `server.tool(...)` registrations, transport connect. |
+| `index.js` | Everything: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 162 `server.tool(...)` registrations, transport connect. |
 | `verify.mjs` | `npm test` (first half) — static checks: syntax, duplicate tool names, doc counts, version consistency, `sanitise()` wiring, `send()` call sites. |
 | `test/stack-env.test.mjs` | `npm test` (second half) — behaviour tests for the stack env tools: spawns `index.js` over stdio against an in-process mock of `GET`/`PUT /admin/stacks/{id}`. |
+| `test/servers.test.mjs` | `npm test` — the Servers tools hit exactly the routes/query the lattice-api handlers read, enums refuse bad input, no session-only write is exposed. |
 | `package.json` | npm metadata. `bin.lattice-mcp` → `index.js`, so `npx lattice-mcp` works. |
 | `README.md` | User-facing setup + full tool table. |
 | `AGENTS.md` | This file. |
@@ -218,6 +219,7 @@ comment); every bolded row corresponds to a `// ───` banner group and matc
 | **Containers — definition CRUD** | **3** | `lattice_create_container`, `lattice_update_container`, `lattice_delete_container` |
 | **Workers — registration, tokens, volumes, networks** | **16** | worker create/update/delete, `lattice_get_worker_container_stats`, worker-token ×3, volume ×3, worker-network ×3, `lattice_list_all_networks`, `lattice_delete_network`, `lattice_force_remove_container` |
 | **Global env vars, templates, webhooks** | **12** | env-var CRUD (4), template list/create/delete (3), webhook list/create/update/delete/test (5) |
+| **Servers** | **13** | `lattice_list_servers`, `lattice_get_server`, `lattice_get_server_inventory`, `lattice_get_server_health`, `lattice_get_server_metrics`, `lattice_get_server_updates`, `lattice_get_server_capacity`, `lattice_list_server_vms`, `lattice_get_vm_metrics`, `lattice_get_capacity_forecast`, `lattice_get_server_alerts`, `lattice_get_fleet_updates`, `lattice_refresh_server` (editor) |
 | **Users & instance configuration** | **11** | user CRUD (4); SSO get/update (2); SMTP get/update/test (3); notification-prefs get/update (2) |
 
 Bolded groups were added in **1.1.0**, closing a gap where the MCP had drifted roughly two
@@ -349,6 +351,23 @@ beyond 2^53, which would not round-trip. Responses never contain a value. Change
 next `lattice_deploy_stack`. `api()` was split so the fetch lives in `send()`; `api()`'s behaviour
 is unchanged. `npm test` now also runs `test/stack-env.test.mjs` (set, overwrite, unset, secret
 flag, mask refusal, preservation of other keys, against a mocked API). Tool count 147 → 149.
+
+**1.8.0** (APL-926, lattice-api v1.11.0 / APL-921 phase 1): read-only Servers tools over
+`/admin/servers*` and `/admin/updates`, read from `routers/HandleServers.router.go` and
+`routers/HandleServerMetrics.router.go`. Tool count 149 → 162.
+
+- Metrics take `range` (`1h`, `6h`, `24h`, `7d`, `30d`, `180d`, `2y`; default 6h), the only
+  window the handlers accept — there is no from/to/step. The API picks the resolution.
+- `lattice_get_vm_metrics` maps an omitted `hv_id` to the route's `all`.
+- There is no events route; `lattice_get_server_alerts` (`/alerts`) is the server's current
+  conditions, snoozes and maintenance. History is in Monitor.
+- `lattice_refresh_server` is the one write: `POST /refresh {what}` (editor), which only asks the
+  host to report early.
+- **Deliberately not tools:** join tokens (`POST /servers/join-tokens`), settings
+  (`PATCH /servers/{id}`) and delete are `RequireSessionAdmin` — the API rejects every API token,
+  this server's included, by design (enrolment and host settings are human-only). Maintenance and
+  alert snoozes (`RequireEditor`) are skipped on purpose too: silencing a host's alerts is a human
+  decision, not an agent's.
 
 **1.6.9** (lattice-api APL-120 / APL-121): new `lattice_get_container_log_volume`
 (`GET /admin/container-logs/volume`, `days` 1–7, `limit` ≤ 500): lines and message bytes stored per

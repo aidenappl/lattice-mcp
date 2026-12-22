@@ -8,7 +8,7 @@ Model Context Protocol server for [Lattice](https://github.com/aidenappl/lattice
 
 ## Overview
 
-`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **149 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
+`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **162 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
 
 Once configured, ask Claude Code things like:
 
@@ -120,13 +120,13 @@ Set `LATTICE_ALLOW_SECRET_VALUES=1` to turn masking off if you genuinely need a 
 | `npm install` | Install dependencies (not vendored) |
 | `node --check index.js` | Syntax gate |
 | `LATTICE_API_URL=… LATTICE_API_TOKEN=… node index.js` | Run the server on stdio |
-| `grep -c 'server.tool(' index.js` | Confirm the tool count (should be 149) |
+| `grep -c 'server.tool(' index.js` | Confirm the tool count (should be 162) |
 | `npm test` | `verify.mjs` (syntax, duplicate names, doc counts, version consistency, masking wiring) + `test/stack-env.test.mjs` (stack env tools against a mocked API) |
 | `npm publish` | Publish to npm — **this is deployment** (requires 2FA passkey from an interactive terminal) |
 
 ## Tools
 
-All 149 tools, grouped as they appear in `index.js`. ⚠️ marks destructive tools; their descriptions state the blast radius.
+All 162 tools, grouped as they appear in `index.js`. ⚠️ marks destructive tools; their descriptions state the blast radius.
 
 ### Overview & health
 | Tool | Description |
@@ -336,6 +336,26 @@ A trigger (webhook or UTC cron) plus ordered steps. One webhook can redeploy con
 | `lattice_delete_webhook` | Delete a webhook ⚠️ |
 | `lattice_test_webhook` | Send a test payload to a webhook |
 
+### Servers
+
+Windows Hyper-V hosts enrolled with lattice-host. Read-only, plus a refresh. Join tokens, settings, delete, maintenance and alert snoozes are deliberately not tools (session-admin or human decisions).
+
+| Tool | What it does |
+|------|--------------|
+| `lattice_list_servers` | Servers with OS, agent version, connected, maintenance |
+| `lattice_get_server` | One server, its live sample and capacity summary |
+| `lattice_get_server_inventory` | Hardware/OS inventory (DIMMs, disks, NICs, vSwitches) |
+| `lattice_get_server_health` | Health checks with status and evidence |
+| `lattice_get_server_metrics` | Host and volume metric history (`range` 1h…2y) |
+| `lattice_get_server_updates` | Pending updates, history, reboot/licence/Defender status |
+| `lattice_get_server_capacity` | Raw capacity report and computed summary |
+| `lattice_list_server_vms` | VMs on the server, managed and unmanaged |
+| `lattice_get_vm_metrics` | Per-VM metric history (one VM or all) |
+| `lattice_get_capacity_forecast` | Disk-full forecast, RAM headroom, room for workers |
+| `lattice_get_server_alerts` | Current alert conditions, snoozes, maintenance |
+| `lattice_get_fleet_updates` | Pending updates and reboots across servers and workers |
+| `lattice_refresh_server` | Ask the host to report inventory/health/updates/capacity now (editor) |
+
 ### Users & instance configuration
 | Tool | Description |
 |------|-------------|
@@ -357,7 +377,7 @@ Everything lives in one file:
 
 | Path | Role |
 |------|------|
-| `index.js` | The whole server: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 149 `server.tool(...)` registrations, transport connect. |
+| `index.js` | The whole server: `--setup` flow, config read, `api()` HTTP helper, `text()`/`body()` helpers, all 162 `server.tool(...)` registrations, transport connect. |
 | `verify.mjs`, `test/` | `npm test`: static checks, then behaviour tests against a mocked API. |
 | `package.json` | npm metadata; `bin.lattice-mcp` → `index.js`. |
 | `AGENTS.md` | Contributor/agent guide — conventions, handler contracts, verification. |
