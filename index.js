@@ -1893,12 +1893,10 @@ server.tool("lattice_create_vm", `Create the worker VM a plan described. Needs a
 
 server.tool("lattice_destroy_vm", `Destroy a worker VM and its disk. Irreversible. Needs admin (tokens: vms:create or vms:destroy:own, and only VMs that token created: not_owner otherwise). ${ASK_FIRST} Refused with 409 and data.stacks while its worker still runs stacks`, {
     id: z.number().describe("VM ID"),
-    reason: z.string().min(1).describe("Why it is being destroyed. Tell the user; lattice-api's DELETE takes no body, so it is echoed in the result, not stored"),
+    reason: z.string().min(1).max(512).describe("Why it is being destroyed (1-512 characters). Sent as ?reason= and recorded by lattice-api; tokens must give one"),
 }, async ({ id, reason }) => {
-    const res = await api("DELETE", `/admin/vms/${id}`);
-    const out = vmResult(res);
-    out.content.push({ type: "text", text: `reason (not recorded by the API): ${reason}` });
-    return out;
+    const res = await api("DELETE", `/admin/vms/${id}?reason=${encodeURIComponent(reason)}`);
+    return vmResult(res);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

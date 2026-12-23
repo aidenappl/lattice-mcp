@@ -372,8 +372,9 @@ flag, mask refusal, preservation of other keys, against a mocked API). Tool coun
   (`data.retry_after` s; 3 creates/token/hour), 4105 circuit_open (`data.until`), 4106 not_owner,
   4107 spec_drift, 4108 plan_expired, 4109 host_limit, 4110 ref_required, 4111 image_not_allowed.
   Destroy of a VM whose worker runs stacks is a 409 with `data.stacks`.
-- `lattice_destroy_vm`'s `reason` is required but **not stored**: `DELETE /admin/vms/{id}` reads no
-  body or query, so the tool echoes it back for the transcript. Follow-up for lattice-api.
+- `lattice_destroy_vm` sends its required `reason` as `DELETE /admin/vms/{id}?reason=`
+  (URL-encoded). lattice-api (v1.13.0+) records it and requires it from API tokens, 512 characters
+  at most; the tool enforces 1-512 before calling (APL-1023).
 - **Deliberately not tools:** quotas (`/api-tokens/{id}/vm-quota`), the agent kill switch and host
   share (`/settings/vm-agent-provisioning`) — PUT is `RequireSessionAdmin`, a token can't raise its
   own limits; resize, start, stop and retry; maintenance. Those are human calls in lattice-web.
