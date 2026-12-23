@@ -343,8 +343,8 @@ Windows Hyper-V hosts enrolled with lattice-host. Read-only, plus a refresh. Joi
 
 | Tool | What it does |
 |------|--------------|
-| `lattice_list_servers` | Servers with OS, agent version, connected, maintenance |
-| `lattice_get_server` | One server, its live sample and capacity summary |
+| `lattice_list_servers` | Servers with OS, agent version (and whether it is outdated), images, connected, maintenance |
+| `lattice_get_server` | One server, its live sample, capacity summary, golden images and agent version |
 | `lattice_get_server_inventory` | Hardware/OS inventory (DIMMs, disks, NICs, vSwitches) |
 | `lattice_get_server_health` | Health checks with status and evidence |
 | `lattice_get_server_metrics` | Host and volume metric history (`range` 1h…2y) |
@@ -358,7 +358,7 @@ Windows Hyper-V hosts enrolled with lattice-host. Read-only, plus a refresh. Joi
 | `lattice_refresh_server` | Ask the host to report inventory/health/updates/capacity now (editor) |
 
 ### VMs
-Ask the user before planning, creating or destroying, and show them the plan. Refusals (error_code 4101–4111) come back verbatim with `data.code` and their numbers.
+Ask the user before planning, creating or destroying, and show them the plan. Refusals (error_code 4101–4112) come back verbatim with `data.code` and their numbers.
 
 | Tool | Description |
 |------|-------------|

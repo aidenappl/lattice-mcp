@@ -363,6 +363,16 @@ flag, mask refusal, preservation of other keys, against a mocked API). Tool coun
 512 characters, the API's limit. The "not recorded" echo is gone. `test/vms.test.mjs` asserts the
 exact URL and the length limits. Tool count unchanged.
 
+**1.10.0** (APL-1024 / APL-1017, lattice-api v1.17.0 PRs #67, #70, #68): `lattice_list_servers` and
+`lattice_get_server` put a summary line per server first (agent version, `OUTDATED (latest …)` or
+"latest release unknown" while `agent_latest_version` is null, and the images: names on the list,
+name/version/built date on detail), then the raw JSON, and return `structuredContent.servers` with
+`agent_version`, `agent_latest_version`, `agent_outdated`, `image_names` (and `images` on detail),
+read from `routers/HandleServers.router.go` (`ServerView`, `HandleGetServer`) and
+`structs.ServerImage`. VM refusals map 4112 `image_not_found` (`data.available_images`). No write
+tools: agent update, image build and patch/rearm runs (with `move_stateless`) are
+`RequireSessionAdmin` and refuse tokens. Tool count unchanged.
+
 - Every request carries `X-Agent-Session` from `LATTICE_AGENT_SESSION`, else `RELAY_AGENT_ID`
   (omitted when neither is set). lattice-api keeps only `[A-Za-z0-9._:@/-]`, max 128, and records
   it on VM audit rows and `vm.agent_create` events.
@@ -375,7 +385,8 @@ exact URL and the length limits. Tool count unchanged.
   error_code 4101 scope_missing (`data.needed`), 4102 quota_exceeded (`data.remaining`,
   `exceeded`), 4103 provisioning_disabled (`data.scope` global|server), 4104 rate_limited
   (`data.retry_after` s; 3 creates/token/hour), 4105 circuit_open (`data.until`), 4106 not_owner,
-  4107 spec_drift, 4108 plan_expired, 4109 host_limit, 4110 ref_required, 4111 image_not_allowed.
+  4107 spec_drift, 4108 plan_expired, 4109 host_limit, 4110 ref_required, 4111 image_not_allowed, 4112 image_not_found (`data.available_images`,
+  `data.server_id` null for auto placement).
   Destroy of a VM whose worker runs stacks is a 409 with `data.stacks`.
 - `lattice_destroy_vm` sends its required `reason` as `DELETE /admin/vms/{id}?reason=`
   (URL-encoded). lattice-api (v1.13.0+) records it and requires it from API tokens, 512 characters

@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 let server, client;
 const calls = [];
+let reply = null; // data to answer with; null answers { ok: true }
 
 before(async () => {
     server = http.createServer((req, res) => {
@@ -17,7 +18,7 @@ before(async () => {
         req.on("end", () => {
             calls.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : undefined });
             res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ success: true, message: "OK", data: { ok: true } }));
+            res.end(JSON.stringify({ success: true, message: "OK", data: reply ?? { ok: true } }));
         });
     });
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -80,4 +81,31 @@ test("no session-only server writes are exposed", async () => {
     for (const banned of ["lattice_create_host_join_token", "lattice_update_server", "lattice_delete_server", "lattice_set_server_maintenance", "lattice_create_server_snooze"]) {
         assert.ok(!names.includes(banned), banned);
     }
+});
+
+const sterling = { id: 1, name: "sterling", connected: true, agent_version: "v0.4.0", agent_latest_version: "v0.5.0", agent_outdated: true, image_names: ["ubuntu-2404"] };
+const waterfall = { id: 2, name: "waterfall", connected: false, agent_version: "v0.5.0", agent_latest_version: null, agent_outdated: false, image_names: [] };
+
+test("list_servers surfaces agent versions and images (APL-1024 / APL-1017)", async () => {
+    reply = [sterling, waterfall];
+    const r = await client.callTool({ name: "lattice_list_servers", arguments: {} });
+    reply = null;
+    assert.ok(!r.isError);
+    assert.equal(r.content[0].text, "sterling (#1): agent v0.4.0 OUTDATED (latest v0.5.0); images ubuntu-2404\nwaterfall (#2): agent v0.5.0 (latest release unknown); no images reported");
+    assert.deepEqual(r.structuredContent.servers, [
+        { id: 1, name: "sterling", connected: true, agent_version: "v0.4.0", agent_latest_version: "v0.5.0", agent_outdated: true, image_names: ["ubuntu-2404"] },
+        { id: 2, name: "waterfall", connected: false, agent_version: "v0.5.0", agent_latest_version: null, agent_outdated: false, image_names: [] },
+    ]);
+    assert.match(r.content[1].text, /"agent_outdated": true/);
+});
+
+test("get_server surfaces the host's images and agent state", async () => {
+    reply = { server: { ...sterling, agent_version: "v0.5.0", agent_outdated: false }, live: null, capacity: null, connected: true,
+        images: [{ name: "ubuntu-2404", version: "2026.12.20", os: "ubuntu", path: "D:\\Lattice\\Images\\ubuntu-2404.vhdx", sha256: "ab", size_bytes: 3221225472, built_at: "2026-12-20T09:00:00Z", observed_at: "2026-12-23T10:00:00Z" }] };
+    const r = await client.callTool({ name: "lattice_get_server", arguments: { id: 1 } });
+    reply = null;
+    assert.ok(!r.isError);
+    assert.equal(r.content[0].text, "sterling (#1): agent v0.5.0 (latest v0.5.0); images ubuntu-2404 2026.12.20 built 2026-12-20");
+    assert.deepEqual(r.structuredContent.servers[0].images, [{ name: "ubuntu-2404", version: "2026.12.20", built_at: "2026-12-20T09:00:00Z", size_bytes: 3221225472 }]);
+    assert.equal(r.structuredContent.servers[0].agent_outdated, false);
 });
