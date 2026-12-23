@@ -358,6 +358,11 @@ flag, mask refusal, preservation of other keys, against a mocked API). Tool coun
 (`RequireVMScope`). Tool count 162 → 168: `lattice_list_vm_presets`, `lattice_list_vms`,
 `lattice_get_vm`, `lattice_plan_vm`, `lattice_create_vm`, `lattice_destroy_vm`.
 
+**1.9.1** (APL-1023, lattice-api v1.13.0): `lattice_destroy_vm` sends its `reason` as
+`DELETE /admin/vms/{id}?reason=` (URL-encoded), where lattice-api records it; the schema caps it at
+512 characters, the API's limit. The "not recorded" echo is gone. `test/vms.test.mjs` asserts the
+exact URL and the length limits. Tool count unchanged.
+
 - Every request carries `X-Agent-Session` from `LATTICE_AGENT_SESSION`, else `RELAY_AGENT_ID`
   (omitted when neither is set). lattice-api keeps only `[A-Za-z0-9._:@/-]`, max 128, and records
   it on VM audit rows and `vm.agent_create` events.
