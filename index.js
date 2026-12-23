@@ -362,7 +362,7 @@ function body(obj) {
 
 const server = new McpServer({
     name: "lattice",
-    version: "1.9.1",
+    version: "1.10.0",
 });
 
 // Overview
@@ -1745,16 +1745,53 @@ server.tool("lattice_test_webhook", "Send a test payload to a webhook to verify 
 
 const SERVER_RANGES = ["1h", "6h", "24h", "7d", "30d", "180d", "2y"];
 
-server.tool("lattice_list_servers", "List servers (Windows Hyper-V hosts enrolled with lattice-host): name, OS, hypervisor, agent version, connected, maintenance, settings. Start here to find a server id. Servers are not workers: worker VMs run on them", {}, async () => {
+// Agent version and golden images per server (APL-1017 / APL-1024): a summary
+// line ahead of the raw JSON, and the same facts as structuredContent.
+// agent_latest_version is null until lattice-api has resolved the latest
+// lattice-host release, so "unknown" is not "up to date". Updating the agent
+// and building images are session-admin routes the API refuses to tokens.
+function serverFacts(s, images) {
+    return {
+        id: s.id, name: s.name, connected: s.connected ?? null,
+        agent_version: s.agent_version ?? null,
+        agent_latest_version: s.agent_latest_version ?? null,
+        agent_outdated: s.agent_outdated ?? false,
+        image_names: s.image_names ?? [],
+        ...(images ? { images: images.map((im) => ({ name: im.name, version: im.version, built_at: im.built_at ?? null, size_bytes: im.size_bytes ?? null })) } : {}),
+    };
+}
+
+function agentLine(f) {
+    if (f.agent_latest_version == null) return `agent ${f.agent_version ?? "unknown"} (latest release unknown)`;
+    return `agent ${f.agent_version ?? "unknown"} ${f.agent_outdated ? `OUTDATED (latest ${f.agent_latest_version})` : `(latest ${f.agent_latest_version})`}`;
+}
+
+function imagesLine(f) {
+    if (f.images) return f.images.length === 0 ? "no images reported" : `images ${f.images.map((im) => `${im.name} ${im.version}${im.built_at ? ` built ${im.built_at.slice(0, 10)}` : ""}`).join(", ")}`;
+    return f.image_names.length === 0 ? "no images reported" : `images ${f.image_names.join(", ")}`;
+}
+
+function serverSummary(f) {
+    return `${f.name} (#${f.id}): ${agentLine(f)}; ${imagesLine(f)}`;
+}
+
+function serversResult(res, facts) {
+    const out = { content: [{ type: "text", text: facts.map(serverSummary).join("\n") }, ...text(res)] };
+    return { ...out, structuredContent: { servers: facts } };
+}
+
+server.tool("lattice_list_servers", "List servers (Windows Hyper-V hosts enrolled with lattice-host): name, OS, hypervisor, agent version, connected, maintenance, settings, image_names, and agent_latest_version / agent_outdated (latest null until resolved). A summary line per server comes first; structuredContent.servers has the agent and image facts. Start here to find a server id. Servers are not workers: worker VMs run on them", {}, async () => {
     const res = await api("GET", "/admin/servers");
-    return { content: text(res) };
+    if (!res?.success || !Array.isArray(res.data)) return { content: text(res) };
+    return serversResult(res, res.data.map((s) => serverFacts(s)));
 });
 
-server.tool("lattice_get_server", "Get one server with its live sample (CPU/RAM/disk/net from the last ~15 s, null when the agent is not connected) and its capacity summary (allocatable vs Lattice-managed vs unmanaged vCPU/RAM)", {
+server.tool("lattice_get_server", "Get one server with its live sample (CPU/RAM/disk/net from the last ~15 s, null when the agent is not connected), its capacity summary (allocatable vs Lattice-managed vs unmanaged vCPU/RAM), the golden images the host reported (name, version, built_at, size) and agent_version / agent_latest_version / agent_outdated. A summary line comes first; structuredContent.servers[0] has the agent and image facts", {
     id: z.number().describe("Server ID"),
 }, async ({ id }) => {
     const res = await api("GET", `/admin/servers/${id}`);
-    return { content: text(res) };
+    if (!res?.success || !res.data?.server) return { content: text(res) };
+    return serversResult(res, [serverFacts(res.data.server, res.data.images ?? [])]);
 });
 
 server.tool("lattice_get_server_inventory", "Get a server's hardware and OS inventory as last reported: CPU, DIMM slots, disks (wear, temperature, health), NICs, vSwitches, OS build, Hyper-V version. null with a message when the host has not reported yet", {
@@ -1845,7 +1882,7 @@ server.tool("lattice_refresh_server", "Ask a server's agent to report one area n
 
 const ASK_FIRST = "Ask the user before calling and show them the plan; a yes in chat never raises the token's quota.";
 
-// Agent refusals (error_code 4101-4111) carry data.code and the numbers to act
+// Agent refusals (error_code 4101-4112) carry data.code and the numbers to act
 // on (remaining quota, retry_after, until, ...). Return them verbatim, flagged
 // as an error, so the caller reports the API's words instead of guessing.
 function vmResult(res) {
@@ -1871,7 +1908,7 @@ server.tool("lattice_get_vm", "Get one VM: status, provisioning steps, worker an
     return vmResult(await api("GET", `/admin/vms/${id}`));
 });
 
-server.tool("lattice_plan_vm", `Plan a worker VM without creating anything: placement, fit (fits / fits with overcommit / doesn't fit), alternatives, and a plan_id that expires. Needs editor (tokens: the vms:plan scope). ${ASK_FIRST} Refusals come back verbatim with error_code 4101-4111 and data.code (scope_missing, quota_exceeded, provisioning_disabled, circuit_open, host_limit, image_not_allowed) plus their data`, {
+server.tool("lattice_plan_vm", `Plan a worker VM without creating anything: placement, fit (fits / fits with overcommit / doesn't fit), alternatives, and a plan_id that expires. Needs editor (tokens: the vms:plan scope). ${ASK_FIRST} Refusals come back verbatim with error_code 4101-4112 and data.code (scope_missing, quota_exceeded, provisioning_disabled, circuit_open, host_limit, image_not_allowed, image_not_found with data.available_images) plus their data`, {
     image: z.string().describe("Golden image name on the host, e.g. 'ubuntu-2404'"),
     server_id: z.union([z.number(), z.literal("auto")]).optional().describe("Server ID, or 'auto' (default) to let Lattice place it"),
     preset: z.string().optional().describe("Preset name (lattice_list_vm_presets); explicit vcpu/ram_mb/disk_gb override it"),
