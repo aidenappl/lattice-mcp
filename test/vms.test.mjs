@@ -46,7 +46,7 @@ const cases = [
     ["lattice_plan_vm", { image: "ubuntu-2404", preset: "M" }, "POST", "/admin/vms/plan", { image: "ubuntu-2404", preset: "M", server_id: "auto" }],
     ["lattice_plan_vm", { image: "ubuntu-2404", server_id: 1, vcpu: 4, ram_mb: 8192, disk_gb: 60 }, "POST", "/admin/vms/plan", { image: "ubuntu-2404", server_id: 1, vcpu: 4, ram_mb: 8192, disk_gb: 60 }],
     ["lattice_create_vm", { plan_id: "p1", reason: "load test", ref: "APL-1" }, "POST", "/admin/vms", { plan_id: "p1", reason: "load test", ref: "APL-1" }],
-    ["lattice_destroy_vm", { id: 9, reason: "done" }, "DELETE", "/admin/vms/9"],
+    ["lattice_destroy_vm", { id: 9, reason: "done: APL-1 & cleanup/50%" }, "DELETE", "/admin/vms/9?reason=done%3A%20APL-1%20%26%20cleanup%2F50%25"],
 ];
 
 test("vm tools call the handlers' routes with X-Agent-Session", async () => {
@@ -70,6 +70,19 @@ test("create needs reason and ref", async () => {
         assert.ok(r.isError, JSON.stringify(args));
         assert.equal(calls.length, 0);
     }
+});
+
+test("destroy needs a reason of at most 512 characters", async () => {
+    for (const args of [{ id: 9 }, { id: 9, reason: "" }, { id: 9, reason: "x".repeat(513) }]) {
+        calls.length = 0;
+        const r = await client.callTool({ name: "lattice_destroy_vm", arguments: args });
+        assert.ok(r.isError, JSON.stringify(args).slice(0, 60));
+        assert.equal(calls.length, 0);
+    }
+    calls.length = 0;
+    const r = await client.callTool({ name: "lattice_destroy_vm", arguments: { id: 9, reason: "y".repeat(512) } });
+    assert.ok(!r.isError);
+    assert.equal(calls[0].url, `/admin/vms/9?reason=${"y".repeat(512)}`);
 });
 
 test("agent refusals are returned verbatim with their data", async () => {
