@@ -362,7 +362,7 @@ function body(obj) {
 
 const server = new McpServer({
     name: "lattice",
-    version: "1.10.0",
+    version: "1.11.0",
 });
 
 // Overview
@@ -920,6 +920,18 @@ server.tool("lattice_get_database_connection", "Get a database instance's host, 
     id: z.number().describe("Database instance ID"),
 }, async ({ id }) => {
     const res = await api("GET", `/admin/database-instances/${id}/connection`);
+    return { content: text(res) };
+});
+
+server.tool("lattice_query_database", "Run ONE read-only SQL statement against a managed database instance and get {columns, rows, row_count, truncated, duration_ms}. The control plane connects as the instance's application user, so credentials never leave it. Only SELECT, SHOW, DESCRIBE, EXPLAIN or WITH; a single statement; no FOR UPDATE / INTO OUTFILE / SLEEP. Runs in a READ ONLY transaction that is always rolled back, with a statement timeout (default 15 s, max 60 s) and a row cap (default 500, max 5000; truncated: true past it). Every call is audited. Schema: MariaDB/MySQL 'SHOW TABLES', 'DESCRIBE t' or information_schema; Postgres information_schema.columns. Prefer a service's own MCP (Forta, Keyring, Geo, SNS...) where one exists, since it applies redaction this does not. Needs an admin token and a running instance", {
+    id: z.number().describe("Database instance ID (lattice_list_database_instances)"),
+    sql: z.string().min(1).max(65536).describe("One read-only statement. Use ? (MySQL/MariaDB) or $1 (Postgres) placeholders with params"),
+    params: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional().describe("Placeholder values, in order"),
+    database: z.string().optional().describe("Database/schema to connect to (default: the instance's own database)"),
+    limit: z.number().int().min(1).max(5000).optional().describe("Max rows (default 500)"),
+    timeout_seconds: z.number().int().min(1).max(60).optional().describe("Statement timeout (default 15)"),
+}, async ({ id, ...payload }) => {
+    const res = await api("POST", `/admin/database-instances/${id}/query`, null, body(payload));
     return { content: text(res) };
 });
 
