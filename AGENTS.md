@@ -2,7 +2,7 @@
 
 > `lattice-mcp` is the **Model Context Protocol server for Lattice**, the container
 > orchestration platform that runs every `appleby.cloud` service. It exposes the
-> `lattice-api` admin surface to Claude Code as **168 typed tools** — workers, stacks,
+> `lattice-api` admin surface to Claude Code as **169 typed tools** — workers, stacks,
 > containers, deployments, databases, automations, registries, networks, volumes and instance
 > config.
 > This file orients any agent/worker before touching code in this repo.
@@ -209,7 +209,7 @@ comment); every bolded row corresponds to a `// ───` banner group and matc
 | Deployments | 4 | list/get/logs, rollback. (`lattice_approve_deployment` is *not* here — it lives under **Stacks — lifecycle, compose & deploy tokens**.) |
 | Instance self-update | 2 | `lattice_update_api`, `lattice_update_web` — tell the API/web container to pull its latest image and redeploy itself |
 | Audit & API tokens | 4 | `lattice_get_audit_log`; API token list/create/delete |
-| **Database instances** | **22** | CRUD, `lattice_database_action` (start/stop/restart/remove enum), `lattice_get_database_connection`, `lattice_reveal_database_credentials`, `lattice_get_database_credentials` (deprecated), `lattice_get_database_events`, `lattice_get_database_logs`, `lattice_get_database_lifecycle_logs`, `lattice_get_database_metrics`, `lattice_get_database_runs`, `lattice_get_database_backup_posture`, `lattice_open_database_console`, snapshot list/create/restore/delete |
+| **Database instances** | **23** | CRUD, `lattice_database_action` (start/stop/restart/remove enum), `lattice_query_database` (read-only SQL), `lattice_get_database_connection`, `lattice_reveal_database_credentials`, `lattice_get_database_credentials` (deprecated), `lattice_get_database_events`, `lattice_get_database_logs`, `lattice_get_database_lifecycle_logs`, `lattice_get_database_metrics`, `lattice_get_database_runs`, `lattice_get_database_backup_posture`, `lattice_open_database_console`, snapshot list/create/restore/delete |
 | **Worker port allocation** | **1** | `lattice_get_worker_port_availability` — claimed host ports on a worker plus a free suggestion |
 | **Backup destinations** | **6** | list/get/create/update/delete + `lattice_test_backup_destination` |
 | **Registries** | **8** | list/create/update/delete, `lattice_test_registry`, `lattice_test_registry_inline`, `lattice_list_registry_repositories`, `lattice_list_registry_tags` |
@@ -362,6 +362,11 @@ flag, mask refusal, preservation of other keys, against a mocked API). Tool coun
 `DELETE /admin/vms/{id}?reason=` (URL-encoded), where lattice-api records it; the schema caps it at
 512 characters, the API's limit. The "not recorded" echo is gone. `test/vms.test.mjs` asserts the
 exact URL and the length limits. Tool count unchanged.
+
+**1.11.0** (APL-1227, lattice-api PR #74): `lattice_query_database` over `POST
+/admin/database-instances/{id}/query`, read from `routers/HandleQueryDatabase.router.go` and
+`dbquery/`: one read-only statement as the app user, `params` for placeholders, `database`,
+`limit` (≤5000), `timeout_seconds` (≤60). Tool count 168 → 169.
 
 **1.10.0** (APL-1024 / APL-1017, lattice-api v1.17.0 PRs #67, #70, #68): `lattice_list_servers` and
 `lattice_get_server` put a summary line per server first (agent version, `OUTDATED (latest …)` or

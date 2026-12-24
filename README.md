@@ -8,7 +8,7 @@ Model Context Protocol server for [Lattice](https://github.com/aidenappl/lattice
 
 ## Overview
 
-`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **168 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
+`lattice-mcp` is a single-file Node ESM program (`index.js`) that speaks MCP over stdio and translates tool calls into HTTP requests against the `lattice-api` admin surface. It exposes **169 typed tools** and holds no business logic, caching or state of its own — every behaviour (pagination, validation, side effects) comes from `lattice-api`.
 
 Once configured, ask Claude Code things like:
 
@@ -217,6 +217,7 @@ All 162 tools, grouped as they appear in `index.js`. ⚠️ marks destructive to
 | `lattice_get_database_metrics` | CPU/memory samples for a database (no containers-table row needed) |
 | `lattice_get_database_logs` | Container stdout/stderr |
 | `lattice_get_database_lifecycle_logs` | Worker lifecycle messages, incl. why a create failed |
+| `lattice_query_database` | One read-only SQL statement as the app user (audited, READ ONLY tx, row cap, timeout) |
 | `lattice_open_database_console` | Authorise an interactive SQL console session |
 | `lattice_list_database_snapshots` | Snapshots for an instance |
 | `lattice_create_database_snapshot` | Take a snapshot now |
